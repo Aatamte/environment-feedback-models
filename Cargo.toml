@@ -1,0 +1,37 @@
+[package]
+name = "efm"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Environment Feedback Models — a server that observes environments and steers agents"
+license = "MIT"
+repository = "https://github.com/tamteaa/environment-feedback-models"
+keywords = ["agent", "environment", "feedback", "server", "filesystem"]
+categories = ["command-line-utilities", "development-tools"]
+
+[lib]
+name = "efm"
+path = "src/lib.rs"
+
+[[bin]]
+name = "efm"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+notify = "7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["cors"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+futures = "0.3"
+reqwest = { version = "0.12", features = ["json"] }
+tempfile = "3"
+tokio-tungstenite = "0.28"
