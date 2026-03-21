@@ -40,6 +40,56 @@ async fn main() -> Result<(), EfmError> {
                 std::process::exit(1);
             }
         }
+        Cli::Ingest(args) => {
+            let adapter = efms::adapters::get_adapter(&args.adapter)
+                .ok_or_else(|| EfmError::Server(format!("unknown adapter: {}", args.adapter)))?;
+            let db = efms::db::Db::open(&cwd)?;
+
+            // Read JSON from stdin.
+            let mut input = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
+            let value: serde_json::Value = serde_json::from_str(&input)?;
+            adapter.ingest(&db, &value)?;
+        }
+        Cli::Import(args) => {
+            let adapter = efms::adapters::get_adapter(&args.adapter)
+                .ok_or_else(|| EfmError::Server(format!("unknown adapter: {}", args.adapter)))?;
+            let path = if args.latest {
+                adapter.find_latest_transcript(&cwd)?
+            } else if let Some(p) = args.path {
+                p
+            } else {
+                return Err(EfmError::Server(
+                    "provide a path or use --latest".to_string(),
+                ));
+            };
+
+            let db = efms::db::Db::open(&cwd)?;
+            let result = adapter.import_transcript(&db, &path)?;
+            println!(
+                "imported {} traces into session {}",
+                result.traces_imported, result.session_id
+            );
+        }
+        Cli::Traces(args) => {
+            let db = efms::db::Db::open(&cwd)?;
+            match args.command {
+                efms::config::TracesCommand::Sessions { limit } => {
+                    let sessions = db.list_sessions(limit)?;
+                    print!("{}", efms::display::traces::format_sessions(&sessions));
+                }
+                efms::config::TracesCommand::Show { session, limit } => {
+                    let sid = db.resolve_session_id(&session)?;
+                    let traces = db.get_traces_limited(&sid, limit)?;
+                    print!("{}", efms::display::traces::format_traces(&traces, &sid));
+                }
+                efms::config::TracesCommand::Summary { session } => {
+                    let sid = db.resolve_session_id(&session)?;
+                    let counts = db.trace_counts_by_action(&sid)?;
+                    print!("{}", efms::display::traces::format_summary(&counts, &sid));
+                }
+            }
+        }
         Cli::Mcp => {
             let service = efms::tools::EfmsTools::new(cwd);
             let transport = rmcp::transport::io::stdio();

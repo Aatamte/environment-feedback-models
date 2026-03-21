@@ -8,7 +8,6 @@ use rusqlite::Connection;
 use std::path::Path;
 use tracing::info;
 
-
 /// Core database handle for efms.
 pub struct Db {
     conn: Connection,

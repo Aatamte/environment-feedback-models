@@ -29,8 +29,66 @@ pub enum Cli {
     Status,
     /// Run test modules.
     Test(TestArgs),
+    /// Ingest a trace from stdin (used by hooks).
+    Ingest(IngestArgs),
+    /// Import a full transcript file.
+    Import(ImportArgs),
+    /// View trace sessions and entries.
+    Traces(TracesArgs),
     /// Start the MCP server on stdio (for agent integration).
     Mcp,
+}
+
+/// Arguments for the `traces` subcommand.
+#[derive(Parser, Debug, Clone)]
+pub struct TracesArgs {
+    #[command(subcommand)]
+    pub command: TracesCommand,
+}
+
+/// Traces subcommands.
+#[derive(Parser, Debug, Clone)]
+pub enum TracesCommand {
+    /// List recent sessions.
+    Sessions {
+        /// Number of sessions to show.
+        #[arg(short, long, default_value = "10")]
+        limit: u32,
+    },
+    /// Show traces for a session.
+    Show {
+        /// Session ID (or "latest" for the most recent).
+        session: String,
+        /// Number of traces to show.
+        #[arg(short, long, default_value = "50")]
+        limit: u32,
+    },
+    /// Show trace counts by action type for a session.
+    Summary {
+        /// Session ID (or "latest" for the most recent).
+        session: String,
+    },
+}
+
+/// Arguments for the `ingest` subcommand.
+#[derive(Parser, Debug, Clone)]
+pub struct IngestArgs {
+    /// Adapter name.
+    #[arg(long, default_value = "claude-code")]
+    pub adapter: String,
+}
+
+/// Arguments for the `import` subcommand.
+#[derive(Parser, Debug, Clone)]
+pub struct ImportArgs {
+    /// Adapter name.
+    #[arg(long, default_value = "claude-code")]
+    pub adapter: String,
+    /// Path to transcript JSONL file.
+    pub path: Option<PathBuf>,
+    /// Auto-detect the most recent transcript for this project.
+    #[arg(long)]
+    pub latest: bool,
 }
 
 /// Arguments for the `test` subcommand.

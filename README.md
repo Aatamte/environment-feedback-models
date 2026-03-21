@@ -1,42 +1,117 @@
-<p align="center">
-  <strong>efms</strong><br>
-  <em>Environment Feedback Models Server</em>
-</p>
+# efms
 
-<p align="center">
-  <a href="docs/architecture.md">Architecture</a> &middot;
-  <a href="docs/configuration.md">Configuration</a> &middot;
-  <a href="docs/api.md">API Reference</a>
-</p>
+Environment Feedback Models Server — observe your development environment, trace agent behavior, and build a feedback loop that makes AI agents better over time.
 
----
+## What it does
 
-**efms** is a lightweight server that observes your development environment and steers AI agents through real-time feedback signals.
-
-Traditional agent workflows front-load context into prompts. efms inverts this: the environment itself becomes the source of steering. Services watch for changes — filesystem activity, git state, running processes — and push typed events to agents through hooks and WebSocket streams.
+Traditional agent workflows push all instructions upfront. efms inverts this: the environment becomes the source of feedback. It watches your project, runs test modules, traces agent actions, and feeds structured results back — creating a positive loop where agents learn what "good" looks like for your specific codebase.
 
 ## Quick Start
 
 ```sh
-# Initialize a config in your project root
-cd /path/to/your/project
+# Install
+cargo install --path .
+
+# Initialize in your project
 efms init
 
 # Start the server
-efms serve
+efms start
+
+# Run test modules
+efms test
+
+# Check status
+efms status
+
+# Import agent traces
+efms import --latest
+
+# Stop the server
+efms stop
 ```
 
-This creates `.efms/config.json` with sensible defaults and begins watching your project. Events stream to any connected client over WebSocket at `ws://localhost:6637/events`.
+## Architecture
+
+```
+Agent (Claude Code, Cursor, etc.)
+    |
+    v
+Adapters (translate agent-specific formats)
+    |
+    v
+Trace DB (.efms/efms.db)  <--  Modules (.efms/modules/)
+    |                              |
+    v                              v
+Analysis  ------>  Feedback  ----> Agent
+```
+
+**Environment** — singleton that orchestrates services (filesystem watcher, etc.)
+
+**Services** — pluggable observers. Each watches one aspect of the environment and emits typed events.
+
+**Modules** — test/validation checks defined as JSON in `.efms/modules/`. Agents write these to encode what "good" looks like.
+
+**Trace DB** — SQLite database storing agent sessions, actions, reasoning, user feedback. The raw material for learning patterns.
+
+**Adapters** — translate product-specific formats into generic traces. Claude Code adapter included.
+
+## Configuration
+
+`.efms/config.json`:
+
+```json
+{
+  "port": 6637,
+  "environment": {
+    "services": {
+      "filesystem": {
+        "watch": ".",
+        "events": ["FileCreated", "FileModified", "FileDeleted"]
+      }
+    }
+  }
+}
+```
+
+Services are enabled by presence. Event filtering with specific types or `["*"]` for all.
+Filesystem service respects `.gitignore` by default.
+
+## CLI
+
+| Command | Description |
+|---|---|
+| `efms init` | Create `.efms/` config directory |
+| `efms start` | Start the server |
+| `efms stop` | Stop the server |
+| `efms status` | Show server and environment status |
+| `efms test` | Run all test modules |
+| `efms test <name>` | Run a specific module |
+| `efms ingest` | Ingest a trace from stdin (for hooks) |
+| `efms import <path>` | Import a transcript file |
+| `efms import --latest` | Import most recent transcript |
+| `efms mcp` | Start MCP server on stdio |
+
+## API
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/health` | GET | Liveness check |
+| `/events` | WebSocket | Live event stream |
+| `/events/history` | GET | Recent events |
+
+Default port: `6637`
 
 ## Development
 
 ```sh
 cargo build                    # Build
-cargo test                     # Run all tests
+cargo test                     # Run all tests (86+)
 cargo clippy -- -D warnings    # Lint
 cargo fmt                      # Format
+cargo install --path .         # Install binary
 ```
 
 ## License
 
-[MIT](LICENSE) &copy; Aaron Tamte
+[MIT](LICENSE)
