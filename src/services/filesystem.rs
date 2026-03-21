@@ -1,43 +1,71 @@
-use crate::environment::Environment;
 use crate::error::Result;
 use crate::models::{EnvironmentEvent, EventKind};
+use crate::services::Service;
 use chrono::Utc;
+use ignore::gitignore::Gitignore;
 use notify::{Config, EventKind as NotifyEventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tokio::sync::mpsc;
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 
 /// Watches a directory for filesystem changes and emits events.
-pub struct FilesystemEnvironment {
+pub struct FilesystemService {
     watch_path: PathBuf,
+    ignore_file: PathBuf,
     watcher: Option<RecommendedWatcher>,
 }
 
-impl FilesystemEnvironment {
-    /// Create a new filesystem environment watching the given path.
-    pub fn new(watch_path: PathBuf) -> Self {
+impl FilesystemService {
+    /// Create a new filesystem service watching the given path.
+    pub fn new(watch_path: PathBuf, ignore_file: PathBuf) -> Self {
         Self {
             watch_path,
+            ignore_file,
             watcher: None,
         }
     }
 }
 
-impl Environment for FilesystemEnvironment {
+/// Load a gitignore file. Returns an empty matcher if the file doesn't exist.
+fn load_gitignore(path: &Path) -> Gitignore {
+    let (gi, err) = Gitignore::new(path);
+    if let Some(e) = err {
+        warn!("failed to parse ignore file {}: {e}", path.display());
+    }
+    gi
+}
+
+/// Check if a path should be ignored.
+fn is_ignored(gitignore: &Gitignore, path: &Path) -> bool {
+    gitignore.matched(path, path.is_dir()).is_ignore()
+}
+
+impl Service for FilesystemService {
     fn name(&self) -> &str {
         "filesystem"
     }
 
     fn start(&mut self, tx: mpsc::UnboundedSender<EnvironmentEvent>) -> Result<()> {
-        let source = self.name().to_string();
+        let service_name = self.name().to_string();
+        let gitignore = Arc::new(load_gitignore(&self.ignore_file));
+
+        if self.ignore_file.exists() {
+            info!("using ignore file: {}", self.ignore_file.display());
+        }
 
         let mut watcher = RecommendedWatcher::new(
             move |res: std::result::Result<notify::Event, notify::Error>| match res {
                 Ok(event) => {
                     for kind in convert_event(&event) {
+                        let path = kind_path(&kind);
+                        if is_ignored(&gitignore, path) {
+                            debug!("ignored: {}", path.display());
+                            continue;
+                        }
                         debug!("filesystem event: {kind}");
                         let env_event = EnvironmentEvent {
-                            source: source.clone(),
+                            service: service_name.clone(),
                             kind,
                             timestamp: Utc::now(),
                             metadata: serde_json::Value::Null,
@@ -70,11 +98,20 @@ impl Environment for FilesystemEnvironment {
 /// Convert a `notify::Event` into zero or more [`EventKind`] values.
 fn convert_event(event: &notify::Event) -> impl Iterator<Item = EventKind> + '_ {
     event.paths.iter().filter_map(|path| match &event.kind {
-        NotifyEventKind::Create(_) => Some(EventKind::FileCreated(path.clone())),
-        NotifyEventKind::Modify(_) => Some(EventKind::FileModified(path.clone())),
-        NotifyEventKind::Remove(_) => Some(EventKind::FileDeleted(path.clone())),
+        NotifyEventKind::Create(_) => Some(EventKind::FileCreated { path: path.clone() }),
+        NotifyEventKind::Modify(_) => Some(EventKind::FileModified { path: path.clone() }),
+        NotifyEventKind::Remove(_) => Some(EventKind::FileDeleted { path: path.clone() }),
         _ => None,
     })
+}
+
+/// Extract the path from an event kind.
+fn kind_path(kind: &EventKind) -> &Path {
+    match kind {
+        EventKind::FileCreated { path }
+        | EventKind::FileModified { path }
+        | EventKind::FileDeleted { path } => path,
+    }
 }
 
 #[cfg(test)]
@@ -99,7 +136,9 @@ mod tests {
         let kinds: Vec<_> = convert_event(&event).collect();
         assert_eq!(
             kinds,
-            vec![EventKind::FileCreated(PathBuf::from("/tmp/new.txt"))]
+            vec![EventKind::FileCreated {
+                path: PathBuf::from("/tmp/new.txt")
+            }]
         );
     }
 
@@ -112,7 +151,9 @@ mod tests {
         let kinds: Vec<_> = convert_event(&event).collect();
         assert_eq!(
             kinds,
-            vec![EventKind::FileModified(PathBuf::from("/tmp/changed.txt"))]
+            vec![EventKind::FileModified {
+                path: PathBuf::from("/tmp/changed.txt")
+            }]
         );
     }
 
@@ -125,7 +166,9 @@ mod tests {
         let kinds: Vec<_> = convert_event(&event).collect();
         assert_eq!(
             kinds,
-            vec![EventKind::FileDeleted(PathBuf::from("/tmp/gone.txt"))]
+            vec![EventKind::FileDeleted {
+                path: PathBuf::from("/tmp/gone.txt")
+            }]
         );
     }
 
@@ -147,27 +190,27 @@ mod tests {
     }
 
     #[test]
-    fn filesystem_environment_name() {
-        let env = FilesystemEnvironment::new(PathBuf::from("/tmp"));
-        assert_eq!(env.name(), "filesystem");
+    fn filesystem_service_name() {
+        let svc = FilesystemService::new(PathBuf::from("/tmp"), PathBuf::from(".gitignore"));
+        assert_eq!(svc.name(), "filesystem");
     }
 
     #[test]
     fn start_and_stop_on_real_dir() {
         let dir = tempfile::tempdir().unwrap();
-        let mut env = FilesystemEnvironment::new(dir.path().to_path_buf());
+        let mut svc = FilesystemService::new(dir.path().to_path_buf(), PathBuf::from(".gitignore"));
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
 
-        env.start(tx).unwrap();
-        assert!(env.watcher.is_some());
+        svc.start(tx).unwrap();
+        assert!(svc.watcher.is_some());
 
-        env.stop().unwrap();
-        assert!(env.watcher.is_none());
+        svc.stop().unwrap();
+        assert!(svc.watcher.is_none());
     }
 
     #[test]
     fn stop_when_not_started_is_ok() {
-        let mut env = FilesystemEnvironment::new(PathBuf::from("/tmp"));
-        assert!(env.stop().is_ok());
+        let mut svc = FilesystemService::new(PathBuf::from("/tmp"), PathBuf::from(".gitignore"));
+        assert!(svc.stop().is_ok());
     }
 }

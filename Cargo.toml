@@ -1,5 +1,5 @@
 [package]
-name = "efm"
+name = "efms"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.75"
@@ -10,18 +10,25 @@ keywords = ["agent", "environment", "feedback", "server", "filesystem"]
 categories = ["command-line-utilities", "development-tools"]
 
 [lib]
-name = "efm"
+name = "efms"
 path = "src/lib.rs"
 
 [[bin]]
-name = "efm"
+name = "efms"
 path = "src/main.rs"
 
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
+ignore = "0.4"
+libc = "0.2"
 notify = "7"
+regex = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+uuid = { version = "1", features = ["v4"] }
+reqwest = { version = "0.12", features = ["json", "blocking"] }
+rmcp = { version = "1.2", features = ["server", "transport-io"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -32,6 +39,5 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
 futures = "0.3"
-reqwest = { version = "0.12", features = ["json"] }
 tempfile = "3"
 tokio-tungstenite = "0.28"

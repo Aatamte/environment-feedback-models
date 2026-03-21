@@ -1,7 +1,8 @@
-use efm::environment::{filesystem::FilesystemEnvironment, Environment};
-use efm::models::{EnvironmentEvent, EventKind};
-use efm::server::create_router;
-use efm::services::EventBus;
+use efms::config::{EnvironmentConfig, FilesystemServiceConfig, ServicesConfig};
+use efms::environment::Environment;
+use efms::models::{EnvironmentEvent, EventKind};
+use efms::server::create_router;
+use efms::services::EventBus;
 use std::time::Duration;
 use tokio::net::TcpListener;
 
@@ -15,7 +16,6 @@ async fn start_test_server(bus: EventBus) -> String {
         axum::serve(listener, router).await.unwrap();
     });
 
-    // Give the server a moment to bind.
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     format!("http://127.0.0.1:{port}")
@@ -65,8 +65,10 @@ async fn events_history_returns_pushed_events() {
     let bus = EventBus::new();
 
     bus.push(EnvironmentEvent {
-        source: "test".to_string(),
-        kind: EventKind::FileCreated("/tmp/test.txt".into()),
+        service: "test".to_string(),
+        kind: EventKind::FileCreated {
+            path: "/tmp/test.txt".into(),
+        },
         timestamp: chrono::Utc::now(),
         metadata: serde_json::Value::Null,
     })
@@ -79,7 +81,7 @@ async fn events_history_returns_pushed_events() {
         .unwrap();
     let events: Vec<EnvironmentEvent> = resp.json().await.unwrap();
     assert_eq!(events.len(), 1);
-    assert_eq!(events[0].source, "test");
+    assert_eq!(events[0].service, "test");
 }
 
 #[tokio::test]
@@ -87,24 +89,25 @@ async fn filesystem_events_appear_in_history() {
     let dir = tempfile::tempdir().unwrap();
     let bus = EventBus::new();
 
-    // Wire up the filesystem environment to the event bus.
-    let (env_tx, mut env_rx) = tokio::sync::mpsc::unbounded_channel::<EnvironmentEvent>();
-    let bridge_bus = bus.clone();
-    tokio::spawn(async move {
-        while let Some(event) = env_rx.recv().await {
-            bridge_bus.push(event).await;
-        }
-    });
+    let env_config = EnvironmentConfig {
+        services: ServicesConfig {
+            filesystem: Some(FilesystemServiceConfig {
+                watch: dir.path().to_path_buf(),
+                events: None,
+                ignore_file: std::path::PathBuf::from(".gitignore"),
+            }),
+        },
+    };
 
-    let mut fs_env = FilesystemEnvironment::new(dir.path().to_path_buf());
-    fs_env.start(env_tx).unwrap();
+    let mut env = Environment::from_config(&env_config, dir.path(), bus.clone());
+    env.start().unwrap();
 
-    let base = start_test_server(bus.clone()).await;
+    let base = start_test_server(bus).await;
 
     // Create a file in the watched directory.
     std::fs::write(dir.path().join("hello.txt"), "world").unwrap();
 
-    // Poll until the event appears (avoids flaky sleep).
+    // Poll until the event appears.
     let found = poll_until(20, Duration::from_millis(50), || {
         let url = format!("{base}/events/history");
         async move {
@@ -117,7 +120,7 @@ async fn filesystem_events_appear_in_history() {
 
     assert!(found, "expected at least one filesystem event");
 
-    fs_env.stop().unwrap();
+    env.stop().unwrap();
 }
 
 #[tokio::test]
@@ -132,20 +135,19 @@ async fn websocket_receives_events() {
     });
     tokio::time::sleep(Duration::from_millis(50)).await;
 
-    // Connect WebSocket client.
     let ws_url = format!("ws://127.0.0.1:{port}/events");
     let (mut ws_stream, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
 
-    // Push an event through the event bus.
     bus.push(EnvironmentEvent {
-        source: "ws-test".to_string(),
-        kind: EventKind::FileModified("/tmp/ws.txt".into()),
+        service: "ws-test".to_string(),
+        kind: EventKind::FileModified {
+            path: "/tmp/ws.txt".into(),
+        },
         timestamp: chrono::Utc::now(),
         metadata: serde_json::Value::Null,
     })
     .await;
 
-    // Read the message from the WebSocket.
     use futures::StreamExt;
     let msg = tokio::time::timeout(Duration::from_secs(2), ws_stream.next())
         .await
@@ -155,5 +157,5 @@ async fn websocket_receives_events() {
 
     let text = msg.into_text().unwrap();
     let event: EnvironmentEvent = serde_json::from_str(&text).unwrap();
-    assert_eq!(event.source, "ws-test");
+    assert_eq!(event.service, "ws-test");
 }

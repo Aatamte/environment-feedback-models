@@ -1,22 +1,313 @@
+use crate::error::{EfmError, Result};
 use clap::Parser;
-use std::path::PathBuf;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use tracing::info;
 
-/// Top-level CLI for the EFM binary.
+/// Name of the config directory.
+pub const CONFIG_DIR: &str = ".efms";
+
+/// Name of the config file within the config directory.
+pub const CONFIG_FILE: &str = "config.json";
+
+/// Top-level CLI for the EFMS binary.
 #[derive(Parser, Debug)]
-#[command(name = "efm", about = "Environment Feedback Models server")]
+#[command(
+    name = "efms",
+    about = "Environment Feedback Models — observe your environment and steer agents",
+    version,
+    after_help = "Examples:\n  efms init              Create .efms/config.json in current directory\n  efms start             Start the server\n  efms start --port 8000 Start with a custom port\n  efms stop              Stop the server\n  efms status            Check server and environment status\n  efms test              Run all test modules\n  efms test cargo-test   Run a specific module"
+)]
 pub enum Cli {
-    /// Start the EFM server.
-    Serve(ServeArgs),
+    /// Initialize a new .efms/ config directory.
+    Init,
+    /// Start the EFMS server.
+    Start(ServeArgs),
+    /// Stop the EFMS server.
+    Stop,
+    /// Show server and environment status.
+    Status,
+    /// Run test modules.
+    Test(TestArgs),
+    /// Start the MCP server on stdio (for agent integration).
+    Mcp,
+}
+
+/// Arguments for the `test` subcommand.
+#[derive(Parser, Debug, Clone)]
+pub struct TestArgs {
+    /// Run a specific module by name. If omitted, runs all modules.
+    pub module: Option<String>,
 }
 
 /// Arguments for the `serve` subcommand.
 #[derive(Parser, Debug, Clone)]
 pub struct ServeArgs {
-    /// Directory to watch for filesystem changes.
+    /// Port to listen on (overrides config).
     #[arg(long)]
-    pub watch: PathBuf,
+    pub port: Option<u16>,
+}
 
-    /// Port to listen on.
-    #[arg(long, default_value = "3100")]
+/// Top-level config stored in `.efms/config.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Config {
+    /// Port the server listens on.
+    #[serde(default = "default_port")]
     pub port: u16,
+    /// Environment configuration.
+    #[serde(default)]
+    pub environment: EnvironmentConfig,
+}
+
+fn default_port() -> u16 {
+    6637
+}
+
+/// Configuration for the environment and its services.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EnvironmentConfig {
+    /// Service configurations. Presence of a key means the service is enabled.
+    #[serde(default)]
+    pub services: ServicesConfig,
+}
+
+/// Which services are enabled and how they are configured.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ServicesConfig {
+    /// Filesystem watching service.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filesystem: Option<FilesystemServiceConfig>,
+}
+
+/// Configuration for the filesystem service.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FilesystemServiceConfig {
+    /// Directory to watch (relative to project root).
+    #[serde(default = "default_watch")]
+    pub watch: PathBuf,
+    /// Event types to subscribe to. `None` or `["*"]` means all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub events: Option<Vec<String>>,
+    /// Path to ignore file (gitignore format). Defaults to `.gitignore`.
+    #[serde(default = "default_ignore_file")]
+    pub ignore_file: PathBuf,
+}
+
+fn default_ignore_file() -> PathBuf {
+    PathBuf::from(".gitignore")
+}
+
+fn default_watch() -> PathBuf {
+    PathBuf::from(".")
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            port: default_port(),
+            environment: EnvironmentConfig {
+                services: ServicesConfig {
+                    filesystem: Some(FilesystemServiceConfig {
+                        watch: default_watch(),
+                        events: None,
+                        ignore_file: default_ignore_file(),
+                    }),
+                },
+            },
+        }
+    }
+}
+
+impl Config {
+    /// Return the path to the `.efms/` directory relative to `root`.
+    pub fn dir(root: &Path) -> PathBuf {
+        root.join(CONFIG_DIR)
+    }
+
+    /// Return the path to `config.json` relative to `root`.
+    pub fn file(root: &Path) -> PathBuf {
+        Self::dir(root).join(CONFIG_FILE)
+    }
+
+    /// Return the path to the PID file.
+    pub fn pid_file(root: &Path) -> PathBuf {
+        Self::dir(root).join("pid")
+    }
+
+    /// Load config from `.efms/config.json` in the given root directory.
+    /// Returns `None` if the file does not exist.
+    pub fn load(root: &Path) -> Result<Option<Self>> {
+        let path = Self::file(root);
+        if !path.exists() {
+            return Ok(None);
+        }
+        let contents = std::fs::read_to_string(&path)?;
+        let config: Self = serde_json::from_str(&contents)?;
+        info!("loaded config from {}", path.display());
+        Ok(Some(config))
+    }
+
+    /// Save this config to `.efms/config.json` in the given root directory.
+    pub fn save(&self, root: &Path) -> Result<()> {
+        let dir = Self::dir(root);
+        std::fs::create_dir_all(&dir)?;
+        let path = Self::file(root);
+        let json = serde_json::to_string_pretty(self)?;
+        std::fs::write(&path, json)?;
+        Ok(())
+    }
+
+    /// Merge CLI overrides into this config. CLI args take precedence.
+    pub fn merge_cli(&mut self, args: &ServeArgs) {
+        if let Some(port) = args.port {
+            self.port = port;
+        }
+    }
+
+    /// Resolve a config from disk + CLI args.
+    pub fn resolve(root: &Path, args: &ServeArgs) -> Result<Self> {
+        let mut config = Self::load(root)?.unwrap_or_default();
+        config.merge_cli(args);
+        Ok(config)
+    }
+}
+
+/// Initialize a new `.efms/` directory with a default `config.json`.
+pub fn init(root: &Path) -> Result<()> {
+    let config_path = Config::file(root);
+    if config_path.exists() {
+        return Err(EfmError::Server(format!(
+            "{} already exists",
+            config_path.display()
+        )));
+    }
+    let config = Config::default();
+    config.save(root)?;
+
+    // Create modules directory and seed modules based on project type.
+    let modules_dir = crate::modules::modules_dir(root);
+    std::fs::create_dir_all(&modules_dir)?;
+
+    if root.join("Cargo.toml").exists() {
+        let cargo_test = crate::modules::Module {
+            name: "cargo-test".to_string(),
+            description: "Run cargo test suite".to_string(),
+            command: "cargo test".to_string(),
+            timeout_secs: 120,
+            parse: Some("cargo-test".to_string()),
+        };
+        let json = serde_json::to_string_pretty(&cargo_test)?;
+        std::fs::write(modules_dir.join("cargo-test.json"), json)?;
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_has_filesystem_enabled() {
+        let config = Config::default();
+        assert_eq!(config.port, 6637);
+        assert!(config.environment.services.filesystem.is_some());
+        let fs = config.environment.services.filesystem.as_ref().unwrap();
+        assert_eq!(fs.watch, PathBuf::from("."));
+        assert!(fs.events.is_none());
+    }
+
+    #[test]
+    fn save_and_load_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::default();
+        config.save(dir.path()).unwrap();
+
+        let loaded = Config::load(dir.path()).unwrap().unwrap();
+        assert_eq!(loaded.port, 6637);
+        assert!(loaded.environment.services.filesystem.is_some());
+    }
+
+    #[test]
+    fn load_returns_none_when_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(Config::load(dir.path()).unwrap().is_none());
+    }
+
+    #[test]
+    fn merge_cli_overrides_port() {
+        let mut config = Config::default();
+        let args = ServeArgs { port: Some(9999) };
+        config.merge_cli(&args);
+        assert_eq!(config.port, 9999);
+    }
+
+    #[test]
+    fn merge_cli_preserves_defaults_when_none() {
+        let mut config = Config::default();
+        let args = ServeArgs { port: None };
+        config.merge_cli(&args);
+        assert_eq!(config.port, 6637);
+    }
+
+    #[test]
+    fn init_creates_config() {
+        let dir = tempfile::tempdir().unwrap();
+        init(dir.path()).unwrap();
+        assert!(Config::file(dir.path()).exists());
+    }
+
+    #[test]
+    fn init_fails_if_already_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        init(dir.path()).unwrap();
+        assert!(init(dir.path()).is_err());
+    }
+
+    #[test]
+    fn config_with_event_filter() {
+        let json = r#"{
+            "port": 3100,
+            "environment": {
+                "services": {
+                    "filesystem": {
+                        "watch": "src",
+                        "events": ["FileCreated", "FileDeleted"]
+                    }
+                }
+            }
+        }"#;
+        let config: Config = serde_json::from_str(json).unwrap();
+        let fs = config.environment.services.filesystem.unwrap();
+        assert_eq!(fs.watch, PathBuf::from("src"));
+        let events = fs.events.unwrap();
+        assert_eq!(events.len(), 2);
+        assert!(events.contains(&"FileCreated".to_string()));
+    }
+
+    #[test]
+    fn config_with_wildcard_events() {
+        let json = r#"{
+            "port": 3100,
+            "environment": {
+                "services": {
+                    "filesystem": {
+                        "watch": ".",
+                        "events": ["*"]
+                    }
+                }
+            }
+        }"#;
+        let config: Config = serde_json::from_str(json).unwrap();
+        let fs = config.environment.services.filesystem.unwrap();
+        let events = fs.events.unwrap();
+        assert_eq!(events, vec!["*"]);
+    }
+
+    #[test]
+    fn config_without_filesystem_service() {
+        let json = r#"{"port": 3100, "environment": {"services": {}}}"#;
+        let config: Config = serde_json::from_str(json).unwrap();
+        assert!(config.environment.services.filesystem.is_none());
+    }
 }

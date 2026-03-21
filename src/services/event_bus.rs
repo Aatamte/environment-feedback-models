@@ -62,9 +62,9 @@ mod tests {
     use chrono::Utc;
     use std::path::PathBuf;
 
-    fn make_event(source: &str, kind: EventKind) -> EnvironmentEvent {
+    fn make_event(service: &str, kind: EventKind) -> EnvironmentEvent {
         EnvironmentEvent {
-            source: source.to_string(),
+            service: service.to_string(),
             kind,
             timestamp: Utc::now(),
             metadata: serde_json::Value::Null,
@@ -82,13 +82,15 @@ mod tests {
         let bus = EventBus::new();
         bus.push(make_event(
             "test",
-            EventKind::FileCreated(PathBuf::from("/tmp/a.txt")),
+            EventKind::FileCreated {
+                path: PathBuf::from("/tmp/a.txt"),
+            },
         ))
         .await;
 
         let history = bus.history().await;
         assert_eq!(history.len(), 1);
-        assert_eq!(history[0].source, "test");
+        assert_eq!(history[0].service, "test");
     }
 
     #[tokio::test]
@@ -98,14 +100,16 @@ mod tests {
         for i in 0..EVENT_HISTORY_SIZE + 10 {
             bus.push(make_event(
                 &format!("src-{i}"),
-                EventKind::FileModified(PathBuf::from(format!("/tmp/{i}"))),
+                EventKind::FileModified {
+                    path: PathBuf::from(format!("/tmp/{i}")),
+                },
             ))
             .await;
         }
 
         let history = bus.history().await;
         assert_eq!(history.len(), EVENT_HISTORY_SIZE);
-        assert_eq!(history[0].source, "src-10");
+        assert_eq!(history[0].service, "src-10");
     }
 
     #[tokio::test]
@@ -115,12 +119,14 @@ mod tests {
 
         bus.push(make_event(
             "test",
-            EventKind::FileDeleted(PathBuf::from("/tmp/gone")),
+            EventKind::FileDeleted {
+                path: PathBuf::from("/tmp/gone"),
+            },
         ))
         .await;
 
         let received = rx.recv().await.unwrap();
-        assert_eq!(received.source, "test");
+        assert_eq!(received.service, "test");
     }
 
     #[tokio::test]

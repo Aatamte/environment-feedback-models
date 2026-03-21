@@ -13,6 +13,10 @@ pub enum EfmError {
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),
 
+    /// A database error occurred.
+    #[error("db error: {0}")]
+    Db(#[from] rusqlite::Error),
+
     /// A server-related error occurred.
     #[error("server error: {0}")]
     Server(String),

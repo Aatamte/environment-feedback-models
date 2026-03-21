@@ -2,11 +2,11 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// An event emitted by an environment source.
+/// An event emitted by a service within the environment.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnvironmentEvent {
-    /// Name of the environment that produced this event.
-    pub source: String,
+    /// Name of the service that produced this event.
+    pub service: String,
     /// What happened.
     pub kind: EventKind,
     /// When it happened.
@@ -16,24 +16,40 @@ pub struct EnvironmentEvent {
     pub metadata: serde_json::Value,
 }
 
-/// The kind of change that occurred in an environment.
+/// The kind of change that occurred.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "path")]
+#[serde(tag = "type")]
 pub enum EventKind {
+    // -- Filesystem events --
     /// A file was created.
-    FileCreated(PathBuf),
+    FileCreated { path: PathBuf },
     /// A file was modified.
-    FileModified(PathBuf),
+    FileModified { path: PathBuf },
     /// A file was deleted.
-    FileDeleted(PathBuf),
+    FileDeleted { path: PathBuf },
+    // -- Git events (future) --
+    // BranchChanged { from: String, to: String },
+    // NewCommit { hash: String, message: String },
+    // StagingChanged { added: Vec<PathBuf>, removed: Vec<PathBuf>, modified: Vec<PathBuf> },
+}
+
+impl EventKind {
+    /// Return the type name of this event kind (matches the serde tag).
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            EventKind::FileCreated { .. } => "FileCreated",
+            EventKind::FileModified { .. } => "FileModified",
+            EventKind::FileDeleted { .. } => "FileDeleted",
+        }
+    }
 }
 
 impl std::fmt::Display for EventKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            EventKind::FileCreated(p) => write!(f, "created {}", p.display()),
-            EventKind::FileModified(p) => write!(f, "modified {}", p.display()),
-            EventKind::FileDeleted(p) => write!(f, "deleted {}", p.display()),
+            EventKind::FileCreated { path } => write!(f, "created {}", path.display()),
+            EventKind::FileModified { path } => write!(f, "modified {}", path.display()),
+            EventKind::FileDeleted { path } => write!(f, "deleted {}", path.display()),
         }
     }
 }
@@ -44,19 +60,52 @@ mod tests {
 
     #[test]
     fn event_kind_display() {
-        let kind = EventKind::FileCreated(PathBuf::from("/tmp/test.txt"));
+        let kind = EventKind::FileCreated {
+            path: PathBuf::from("/tmp/test.txt"),
+        };
         assert_eq!(kind.to_string(), "created /tmp/test.txt");
 
-        let kind = EventKind::FileModified(PathBuf::from("/tmp/test.txt"));
+        let kind = EventKind::FileModified {
+            path: PathBuf::from("/tmp/test.txt"),
+        };
         assert_eq!(kind.to_string(), "modified /tmp/test.txt");
 
-        let kind = EventKind::FileDeleted(PathBuf::from("/tmp/test.txt"));
+        let kind = EventKind::FileDeleted {
+            path: PathBuf::from("/tmp/test.txt"),
+        };
         assert_eq!(kind.to_string(), "deleted /tmp/test.txt");
     }
 
     #[test]
+    fn event_kind_type_name() {
+        assert_eq!(
+            EventKind::FileCreated {
+                path: PathBuf::from("/x")
+            }
+            .type_name(),
+            "FileCreated"
+        );
+        assert_eq!(
+            EventKind::FileModified {
+                path: PathBuf::from("/x")
+            }
+            .type_name(),
+            "FileModified"
+        );
+        assert_eq!(
+            EventKind::FileDeleted {
+                path: PathBuf::from("/x")
+            }
+            .type_name(),
+            "FileDeleted"
+        );
+    }
+
+    #[test]
     fn event_kind_serde_roundtrip() {
-        let kind = EventKind::FileCreated(PathBuf::from("/tmp/hello.rs"));
+        let kind = EventKind::FileCreated {
+            path: PathBuf::from("/tmp/hello.rs"),
+        };
         let json = serde_json::to_string(&kind).unwrap();
         let deserialized: EventKind = serde_json::from_str(&json).unwrap();
         assert_eq!(kind, deserialized);
@@ -65,8 +114,10 @@ mod tests {
     #[test]
     fn environment_event_serde_roundtrip() {
         let event = EnvironmentEvent {
-            source: "filesystem".to_string(),
-            kind: EventKind::FileModified(PathBuf::from("/src/main.rs")),
+            service: "filesystem".to_string(),
+            kind: EventKind::FileModified {
+                path: PathBuf::from("/src/main.rs"),
+            },
             timestamp: Utc::now(),
             metadata: serde_json::json!({"size": 1024}),
         };
@@ -78,7 +129,7 @@ mod tests {
     #[test]
     fn environment_event_default_metadata() {
         let json = r#"{
-            "source": "test",
+            "service": "test",
             "kind": {"type": "FileCreated", "path": "/tmp/a"},
             "timestamp": "2025-01-01T00:00:00Z"
         }"#;
