@@ -10,7 +10,7 @@ use tokio::net::TcpListener;
 async fn start_test_server(bus: EventBus) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let router = create_router(bus);
+    let router = create_router(bus, false, std::path::PathBuf::from("/tmp"));
 
     tokio::spawn(async move {
         axum::serve(listener, router).await.unwrap();
@@ -96,6 +96,7 @@ async fn filesystem_events_appear_in_history() {
                 events: None,
                 ignore_file: std::path::PathBuf::from(".gitignore"),
             }),
+            git: None,
         },
     };
 
@@ -128,7 +129,7 @@ async fn websocket_receives_events() {
     let bus = EventBus::new();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let router = create_router(bus.clone());
+    let router = create_router(bus.clone(), false, std::path::PathBuf::from("/tmp"));
 
     tokio::spawn(async move {
         axum::serve(listener, router).await.unwrap();

@@ -105,12 +105,14 @@ fn convert_event(event: &notify::Event) -> impl Iterator<Item = EventKind> + '_ 
     })
 }
 
-/// Extract the path from an event kind.
+/// Extract the path from a filesystem event kind.
 fn kind_path(kind: &EventKind) -> &Path {
     match kind {
         EventKind::FileCreated { path }
         | EventKind::FileModified { path }
         | EventKind::FileDeleted { path } => path,
+        // Git events don't go through the filesystem filter.
+        _ => Path::new(""),
     }
 }
 

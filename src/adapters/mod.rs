@@ -38,3 +38,17 @@ pub fn get_adapter(name: &str) -> Option<Box<dyn Adapter>> {
         _ => None,
     }
 }
+
+/// Detect the adapter from the shape of the input JSON.
+///
+/// - Claude Code hook inputs have `hook_event_name`, `tool_name`, or `tool_input`.
+/// - Codex hook inputs have `type: "response_item"` with a `payload`.
+pub fn detect_adapter(input: &serde_json::Value) -> Box<dyn Adapter> {
+    // Codex: { "type": "response_item", "payload": { ... } }
+    if input.get("type").and_then(|v| v.as_str()) == Some("response_item") {
+        return Box::new(codex::CodexAdapter);
+    }
+
+    // Default to Claude Code (handles hook_event_name, tool_name, etc.)
+    Box::new(claude_code::ClaudeCodeAdapter)
+}

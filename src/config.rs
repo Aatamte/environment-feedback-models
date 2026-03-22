@@ -16,7 +16,7 @@ pub const CONFIG_FILE: &str = "config.json";
     name = "efms",
     about = "Environment Feedback Models — observe your environment and steer agents",
     version,
-    after_help = "Examples:\n  efms init              Create .efms/config.json in current directory\n  efms start             Start the server\n  efms start --port 8000 Start with a custom port\n  efms stop              Stop the server\n  efms status            Check server and environment status\n  efms test              Run all test modules\n  efms test cargo-test   Run a specific module"
+    after_help = "Examples:\n  efms init              Create .efms/config.json in current directory\n  efms start             Start the server\n  efms stop              Stop the server\n  efms status            Check server and environment status\n  efms download-model    Download the MiniLM embedding model\n  efms label 'code' good Label a code example for training\n  efms classify          Classify a tool action from stdin\n  efms eval              Evaluate a tool action against instructions"
 )]
 pub enum Cli {
     /// Initialize a new .efms/ config directory.
@@ -27,16 +27,48 @@ pub enum Cli {
     Stop,
     /// Show server and environment status.
     Status,
-    /// Run test modules.
-    Test(TestArgs),
     /// Ingest a trace from stdin (used by hooks).
     Ingest(IngestArgs),
     /// Import a full transcript file.
     Import(ImportArgs),
     /// View trace sessions and entries.
     Traces(TracesArgs),
-    /// Start the MCP server on stdio (for agent integration).
-    Mcp,
+    /// Download the embedding model.
+    DownloadModel,
+    /// Classify a tool action from stdin. Used as a PreToolUse hook.
+    Classify(ClassifyArgs),
+    /// Label a code example for classifier training.
+    Label(LabelArgs),
+    /// Evaluate a tool action against project instructions from stdin.
+    Eval(EvalArgs),
+}
+
+/// Arguments for the `classify` subcommand.
+#[derive(Parser, Debug, Clone)]
+pub struct ClassifyArgs {
+    /// Confidence threshold to block (exit code 2). Default 0.7.
+    #[arg(long, default_value = "0.7")]
+    pub threshold: f64,
+}
+
+/// Arguments for the `label` subcommand.
+#[derive(Parser, Debug, Clone)]
+pub struct LabelArgs {
+    /// The code snippet to label.
+    pub code: String,
+    /// The label (e.g., "good", "bad").
+    pub label: String,
+    /// Classifier name.
+    #[arg(long, default_value = "default")]
+    pub name: String,
+}
+
+/// Arguments for the `eval` subcommand.
+#[derive(Parser, Debug, Clone)]
+pub struct EvalArgs {
+    /// Number of top directive matches to show.
+    #[arg(long, default_value = "5")]
+    pub top_k: usize,
 }
 
 /// Arguments for the `traces` subcommand.
@@ -73,8 +105,8 @@ pub enum TracesCommand {
 /// Arguments for the `ingest` subcommand.
 #[derive(Parser, Debug, Clone)]
 pub struct IngestArgs {
-    /// Adapter name.
-    #[arg(long, default_value = "claude-code")]
+    /// Adapter name ("claude-code", "codex", or "auto" to detect from input).
+    #[arg(long, default_value = "auto")]
     pub adapter: String,
 }
 
@@ -91,13 +123,6 @@ pub struct ImportArgs {
     pub latest: bool,
 }
 
-/// Arguments for the `test` subcommand.
-#[derive(Parser, Debug, Clone)]
-pub struct TestArgs {
-    /// Run a specific module by name. If omitted, runs all modules.
-    pub module: Option<String>,
-}
-
 /// Arguments for the `serve` subcommand.
 #[derive(Parser, Debug, Clone)]
 pub struct ServeArgs {
@@ -112,9 +137,22 @@ pub struct Config {
     /// Port the server listens on.
     #[serde(default = "default_port")]
     pub port: u16,
+    /// Enable MCP server on the HTTP port.
+    #[serde(default = "default_true")]
+    pub mcp: bool,
+    /// Instruction files to parse and embed (paths relative to project root).
+    #[serde(default)]
+    pub instructions: Vec<String>,
+    /// Path to the embedding model directory (relative to project root).
+    #[serde(default)]
+    pub model_dir: Option<String>,
     /// Environment configuration.
     #[serde(default)]
     pub environment: EnvironmentConfig,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_port() -> u16 {
@@ -135,6 +173,17 @@ pub struct ServicesConfig {
     /// Filesystem watching service.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filesystem: Option<FilesystemServiceConfig>,
+    /// Git watching service.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<GitServiceConfig>,
+}
+
+/// Configuration for the git service.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GitServiceConfig {
+    /// Event types to subscribe to. `None` or `["*"]` means all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub events: Option<Vec<String>>,
 }
 
 /// Configuration for the filesystem service.
@@ -163,6 +212,9 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             port: default_port(),
+            mcp: default_true(),
+            instructions: Vec::new(),
+            model_dir: None,
             environment: EnvironmentConfig {
                 services: ServicesConfig {
                     filesystem: Some(FilesystemServiceConfig {
@@ -170,6 +222,7 @@ impl Default for Config {
                         events: None,
                         ignore_file: default_ignore_file(),
                     }),
+                    git: None,
                 },
             },
         }
@@ -239,24 +292,14 @@ pub fn init(root: &Path) -> Result<()> {
             config_path.display()
         )));
     }
-    let config = Config::default();
-    config.save(root)?;
+    let mut config = Config::default();
 
-    // Create modules directory and seed modules based on project type.
-    let modules_dir = crate::modules::modules_dir(root);
-    std::fs::create_dir_all(&modules_dir)?;
-
-    if root.join("Cargo.toml").exists() {
-        let cargo_test = crate::modules::Module {
-            name: "cargo-test".to_string(),
-            description: "Run cargo test suite".to_string(),
-            command: "cargo test".to_string(),
-            timeout_secs: 120,
-            parse: Some("cargo-test".to_string()),
-        };
-        let json = serde_json::to_string_pretty(&cargo_test)?;
-        std::fs::write(modules_dir.join("cargo-test.json"), json)?;
+    // Enable git service if .git/ exists.
+    if root.join(".git").exists() {
+        config.environment.services.git = Some(GitServiceConfig { events: None });
     }
+
+    config.save(root)?;
 
     Ok(())
 }

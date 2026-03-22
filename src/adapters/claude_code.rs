@@ -87,6 +87,21 @@ impl Adapter for ClaudeCodeAdapter {
 
 /// Parse a Claude Code hook input JSON into a typed TraceAction + outcome.
 fn parse_hook_input(input: &serde_json::Value) -> (TraceAction, Option<TraceOutcome>) {
+    // Handle UserPromptSubmit events: { "hook_event_name": "UserPromptSubmit", "prompt": "..." }
+    if input
+        .get("hook_event_name")
+        .and_then(|v| v.as_str())
+        == Some("UserPromptSubmit")
+    {
+        let content = input
+            .get("prompt")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        return (TraceAction::UserMessage { content }, None);
+    }
+
+    // Default: PostToolUse events with tool_name / tool_input / tool_response.
     let tool_name = input
         .get("tool_name")
         .and_then(|v| v.as_str())
@@ -310,6 +325,34 @@ mod tests {
             other => panic!("expected ToolCall, got {other:?}"),
         }
         assert_eq!(traces[0].outcome, Some(TraceOutcome::Success));
+    }
+
+    #[test]
+    fn ingest_user_prompt_submit() {
+        let db = Db::open_memory().unwrap();
+        let adapter = ClaudeCodeAdapter;
+
+        let input = serde_json::json!({
+            "session_id": "abc123",
+            "transcript_path": "/tmp/test.jsonl",
+            "cwd": "/Users/test/project",
+            "permission_mode": "default",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "fix the bug please"
+        });
+
+        adapter.ingest(&db, &input).unwrap();
+
+        let sessions = db.list_sessions(10).unwrap();
+        assert_eq!(sessions.len(), 1);
+
+        let traces = db.get_traces(&sessions[0].id).unwrap();
+        assert_eq!(traces.len(), 1);
+        match &traces[0].action {
+            TraceAction::UserMessage { content } => assert_eq!(content, "fix the bug please"),
+            other => panic!("expected UserMessage, got {other:?}"),
+        }
+        assert_eq!(traces[0].outcome, None);
     }
 
     #[test]

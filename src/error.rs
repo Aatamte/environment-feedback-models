@@ -17,6 +17,14 @@ pub enum EfmError {
     #[error("db error: {0}")]
     Db(#[from] rusqlite::Error),
 
+    /// A git error occurred.
+    #[error("git error: {0}")]
+    Git(#[from] git2::Error),
+
+    /// A classifier error occurred.
+    #[error("classifier error: {0}")]
+    Classifier(String),
+
     /// A server-related error occurred.
     #[error("server error: {0}")]
     Server(String),

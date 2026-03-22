@@ -1,0 +1,12 @@
+{
+  "port": 6637,
+  "instructions": ["CLAUDE.md", "docs/api-conventions.md"],
+  "model_dir": ".efms/models/minilm-l6-v2",
+  "environment": {
+    "services": {
+      "filesystem": {
+        "watch": "src"
+      }
+    }
+  }
+}

@@ -27,10 +27,12 @@ pub enum EventKind {
     FileModified { path: PathBuf },
     /// A file was deleted.
     FileDeleted { path: PathBuf },
-    // -- Git events (future) --
-    // BranchChanged { from: String, to: String },
-    // NewCommit { hash: String, message: String },
-    // StagingChanged { added: Vec<PathBuf>, removed: Vec<PathBuf>, modified: Vec<PathBuf> },
+
+    // -- Git events --
+    /// A file was modified according to git status (working tree change).
+    GitFileChanged { path: PathBuf, status: String },
+    /// A new commit was made.
+    GitNewCommit { hash: String, message: String },
 }
 
 impl EventKind {
@@ -40,6 +42,8 @@ impl EventKind {
             EventKind::FileCreated { .. } => "FileCreated",
             EventKind::FileModified { .. } => "FileModified",
             EventKind::FileDeleted { .. } => "FileDeleted",
+            EventKind::GitFileChanged { .. } => "GitFileChanged",
+            EventKind::GitNewCommit { .. } => "GitNewCommit",
         }
     }
 }
@@ -50,6 +54,12 @@ impl std::fmt::Display for EventKind {
             EventKind::FileCreated { path } => write!(f, "created {}", path.display()),
             EventKind::FileModified { path } => write!(f, "modified {}", path.display()),
             EventKind::FileDeleted { path } => write!(f, "deleted {}", path.display()),
+            EventKind::GitFileChanged { path, status } => {
+                write!(f, "git {status} {}", path.display())
+            }
+            EventKind::GitNewCommit { hash, message } => {
+                write!(f, "commit {} {message}", &hash[..8.min(hash.len())])
+            }
         }
     }
 }

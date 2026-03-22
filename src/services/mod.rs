@@ -1,5 +1,6 @@
 pub mod event_bus;
 pub mod filesystem;
+pub mod git;
 
 pub use event_bus::EventBus;
 

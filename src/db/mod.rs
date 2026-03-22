@@ -1,4 +1,3 @@
-pub mod module_results;
 pub mod sessions;
 pub mod traces;
 
@@ -152,7 +151,6 @@ mod tests {
             .collect();
         assert!(tables.contains(&"sessions".to_string()));
         assert!(tables.contains(&"traces".to_string()));
-        assert!(tables.contains(&"module_results".to_string()));
         assert!(tables.contains(&"meta".to_string()));
     }
 }

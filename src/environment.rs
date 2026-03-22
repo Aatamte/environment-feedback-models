@@ -2,6 +2,7 @@ use crate::config::EnvironmentConfig;
 use crate::error::Result;
 use crate::models::EnvironmentEvent;
 use crate::services::filesystem::FilesystemService;
+use crate::services::git::GitService;
 use crate::services::{EventBus, Service};
 use std::collections::HashSet;
 use std::path::Path;
@@ -50,6 +51,14 @@ impl Environment {
             event_filters.push(EventFilter {
                 service_name: "filesystem".to_string(),
                 allowed_events: parse_event_filter(&fs_config.events),
+            });
+        }
+
+        if let Some(git_config) = &config.services.git {
+            services.push(Box::new(GitService::new(root.to_path_buf())));
+            event_filters.push(EventFilter {
+                service_name: "git".to_string(),
+                allowed_events: parse_event_filter(&git_config.events),
             });
         }
 

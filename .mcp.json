@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "efms": {
+      "type": "http",
+      "url": "http://localhost:6637/mcp"
+    }
+  }
+}
